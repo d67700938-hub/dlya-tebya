@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Для тебя</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 35%, #3b205e 0%, #180a2e 52%, #07020f 100%);
+    color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  body { min-height: 100svh; }
+  #scene { position: fixed; inset: 0; width: 100vw; height: 100svh; display: block; }
+  .overlay {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    text-align: center;
+    padding: 28px 18px;
+  }
+  .card { width: min(92vw, 560px); padding-top: 56px; }
+  h1 {
+    margin: 0;
+    font-size: clamp(30px, 7vw, 58px);
+    line-height: 1.08;
+    letter-spacing: .01em;
+    text-shadow: 0 8px 32px rgba(255, 105, 180, .45);
+  }
+  p {
+    margin: 14px 0 0;
+    color: #ffd9ec;
+    font-size: clamp(15px, 4vw, 21px);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  #startBtn {
+    pointer-events: auto;
+    margin-top: 28px;
+    border: 0;
+    border-radius: 999px;
+    padding: 15px 30px;
+    color: #2b0730;
+    background: linear-gradient(135deg, #ffb3d9, #ff6fb3);
+    box-shadow: 0 12px 34px rgba(255, 111, 179, .45);
+    font: inherit;
+    font-weight: 800;
+    font-size: 18px;
+    cursor: pointer;
+  }
+  #startBtn:active { transform: scale(.98); }
+  .hint { margin-top: 14px; font-size: 13px; color: rgba(255,255,255,.72); }
+  #message {
+    position: fixed;
+    left: 50%;
+    bottom: max(22px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(92vw, 620px);
+    text-align: center;
+    font-size: clamp(20px, 5.4vw, 34px);
+    font-weight: 800;
+    line-height: 1.25;
+    text-shadow: 0 5px 22px rgba(0,0,0,.7), 0 0 24px rgba(255,105,180,.65);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #message.show { opacity: 1; transition: opacity .45s ease; }
+  .heart { color: #ff8fc0; }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Анимация сердечка и розы"></canvas>
+
+<div class="overlay" id="intro">
+  <div class="card">
+    <h1>Это тебе…</h1>
+    <p>Нажми кнопку — там маленький сюрприз.</p>
+    <button id="startBtn" type="button">Открыть 🌸</button>
+    <div class="hint">нажми ещё раз по экрану, если анимация не началась</div>
+  </div>
+</div>
+
+<div id="message">Мелкой, чтобы ты была всегда счастлива <span class="heart">♥</span></div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const intro = document.getElementById('intro');
+  const message = document.getElementById('message');
+  const startBtn = document.getElementById('startBtn');
+
+  let W = 0, H = 0, DPR = 1;
+  let running = false;
+  let startedAt = 0;
+  let particles = [];
+  let petals = [];
+  let confetti = [];
+  let burstDone = false;
+  let roseDone = false;
+  let finalShown = false;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.floor(W * DPR);
+    canvas.height = Math.floor(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function random(min, max) { return min + Math.random() * (max - min); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+  function easeInOut(t) { return t < .5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2) / 2; }
+
+  function heartPath(cx, cy, s) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + s * 0.42);
+    ctx.bezierCurveTo(cx - s * 0.62, cy - s * 0.02, cx - s * 0.52, cy - s * 0.55, cx - s * 0.22, cy - s * 0.55);
+    ctx.bezierCurveTo(cx - s * 0.07, cy - s * 0.55, cx - s * 0.02, cy - s * 0.42, cx, cy - s * 0.34);
+    ctx.bezierCurveTo(cx + s * 0.02, cy - s * 0.42, cx + s * 0.07, cy - s * 0.55, cx + s * 0.22, cy - s * 0.55);
+    ctx.bezierCurveTo(cx + s * 0.52, cy - s * 0.55, cx + s * 0.62, cy - s * 0.02, cx, cy + s * 0.42);
+    ctx.closePath();
+  }
+
+  function drawHeart(cx, cy, s, fill, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    heartPath(cx, cy, s);
+    ctx.fillStyle = fill;
+    ctx.shadowColor = fill;
+    ctx.shadowBlur = 24;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawFace(cx, cy, s) {
+    ctx.save();
+    ctx.lineWidth = Math.max(2, s * 0.045);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(80,10,45,.85)';
+    ctx.beginPath(); ctx.arc(cx - s * 0.18, cy - s * 0.02, s * 0.045, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + s * 0.18, cy - s * 0.02, s * 0.045, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy + s * 0.08, s * 0.14, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,110,165,.75)';
+    ctx.beginPath(); ctx.ellipse(cx - s * 0.32, cy + s * 0.12, s * 0.12, s * 0.07, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + s * 0.32, cy + s * 0.12, s * 0.12, s * 0.07, 0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function makeParticles(cx, cy) {
+    particles = [];
+    for (let i = 0; i < 90; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = random(35, 260);
+      particles.push({ x: cx, y: cy, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - 20, s: random(4, 16), r: random(0, Math.PI*2), vr: random(-2,2), life: random(.7,1.5), age: 0 });
+    }
+  }
+
+  function drawRose(cx, cy, R, angle, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = 'rgba(255,105,180,.55)';
+    ctx.shadowBlur = 30;
+
+    // Leaves
+    for (let i = 0; i < 5; i++) {
+      const a = angle * 0.15 + i * (Math.PI * 2 / 5) + 0.5;
+      const lx = cx + Math.cos(a) * R * 0.82;
+      const ly = cy + Math.sin(a) * R * 0.82 + R * 0.18;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(a + Math.PI/2);
+      ctx.fillStyle = i % 2 ? '#5ee0a0' : '#35c98a';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, R * 0.18, R * 0.10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Outer petals
+    const layers = [
+      { n: 9, rr: 0.78, w: 0.34, h: 0.52, c1: '#ff8fc0', c2: '#ff5fa8' },
+      { n: 7, rr: 0.58, w: 0.30, h: 0.46, c1: '#ffb3d9', c2: '#ff7fbc' },
+      { n: 5, rr: 0.38, w: 0.26, h: 0.40, c1: '#ffd0e6', c2: '#ff9cc8' },
+    ];
+    layers.forEach((layer, li) => {
+      for (let i = 0; i < layer.n; i++) {
+        const a = angle * (0.35 + li * 0.12) + i * (Math.PI * 2 / layer.n) + li * 0.45;
+        const px = cx + Math.cos(a) * R * layer.rr;
+        const py = cy + Math.sin(a) * R * layer.rr;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(a + Math.PI / 2);
+        const grad = ctx.createLinearGradient(0, -R*layer.h, 0, R*layer.h*0.35);
+        grad.addColorStop(0, layer.c1);
+        grad.addColorStop(1, layer.c2);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, R * layer.w, R * layer.h, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,.35)';
+        ctx.lineWidth = Math.max(1, R * 0.018);
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    // Center swirl
+    ctx.strokeStyle = '#ff4f9d';
+    ctx.lineWidth = Math.max(2, R * 0.045);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let t = 0; t < Math.PI * 5.2; t += 0.08) {
+      const rr = R * 0.035 + t * R * 0.028;
+      const x = cx + Math.cos(t + angle) * rr;
+      const y = cy + Math.sin(t + angle) * rr;
+      if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function draw(now) {
+    ctx.clearRect(0, 0, W, H);
+
+    // soft glow background dots
+    ctx.save();
+    for (let i = 0; i < 45; i++) {
+      const x = (i * 173) % Math.max(1, W);
+      const y = (i * 97 + Math.sin(now * 0.001 + i) * 8) % Math.max(1, H);
+      ctx.fillStyle = 'rgba(255,183,217,.10)';
+      ctx.beginPath(); ctx.arc(x, y, 1.4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    if (!running) {
+      const pulse = 1 + Math.sin(now * 0.005) * 0.05;
+      const s = Math.min(W, H) * 0.16 * pulse;
+      drawHeart(W/2, H*0.38, s, '#ff7fbc', 0.95);
+      drawFace(W/2, H*0.38, s);
+      return;
+    }
+
+    const t = (now - startedAt) / 1000;
+    const cx = W / 2;
+    const cy = Math.min(H * 0.46, H - 190);
+
+    if (t < 1.45) {
+      const p = easeOutCubic(clamp(t / 1.45, 0, 1));
+      const s = Math.min(W, H) * (0.10 + p * 0.10) * (1 + Math.sin(now * 0.012) * 0.045);
+      drawHeart(cx, cy, s, '#ff7fbc', 1);
+      drawFace(cx, cy, s);
+      if (t > 1.02 && !burstDone) { burstDone = true; makeParticles(cx, cy); }
+    }
+
+    if (particles.length) {
+      const dt = 1/60;
+      particles = particles.filter(p => p.age < p.life);
+      particles.forEach(p => {
+        p.age += dt;
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        p.vy += 55 * dt; p.vx *= 0.985; p.vy *= 0.992;
+        p.r += p.vr * dt;
+        const a = clamp(1 - p.age / p.life, 0, 1);
+        ctx.save();
+        ctx.translate(p.x, p.y); ctx.rotate(p.r);
+        heartPath(0, 0, p.s);
+        ctx.fillStyle = '#ff8fc0';
+        ctx.globalAlpha = a;
+        ctx.fill();
+        ctx.restore();
+      });
+    }
+
+    if (t >= 1.45 && t < 5.4) {
+      const p = easeInOut(clamp((t - 1.45) / 3.95, 0, 1));
+      const R = Math.min(W, H) * (0.16 + p * 0.20);
+      drawRose(cx, cy, R, t * 1.15, clamp(p * 3, 0, 1));
+      if (t > 5.05 && !roseDone) {
+        roseDone = true;
+        confetti = [];
+        for (let i = 0; i < 70; i++) {
+          confetti.push({x: random(0,W), y: random(-H*0.25, -10), vx: random(-25,25), vy: random(60,170), s: random(5,15), r: random(0,6.28), vr: random(-2,2), c: ['#ff8fc0','#ffb3d9','#c9a7ff','#ffffff'][i%4]});
+        }
+        petals = confetti;
+      }
+    }
+
+    if (t >= 5.4) {
+      const p = easeOutCubic(clamp((t - 5.4) / 0.9, 0, 1));
+      const s = Math.min(W, H) * (0.17 + p * 0.09) * (1 + Math.sin(now * 0.01) * 0.04);
+      drawHeart(cx, cy, s, '#ff6fb3', p);
+      drawFace(cx, cy, s);
+      if (!finalShown) { finalShown = true; message.classList.add('show'); }
+    }
+
+    if (petals.length) {
+      const dt = 1/60;
+      petals.forEach(p => {
+        p.x += (p.vx + Math.sin(now*0.002 + p.r)*10) * dt;
+        p.y += p.vy * dt;
+        p.r += p.vr * dt;
+        if (p.y > H + 24) { p.y = -20; p.x = random(0, W); }
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r);
+        ctx.fillStyle = p.c; ctx.globalAlpha = 0.9;
+        ctx.beginPath(); ctx.ellipse(0, 0, p.s, p.s*0.55, 0, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+      });
+    }
+  }
+
+  function loop(now) {
+    draw(now);
+    requestAnimationFrame(loop);
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    startedAt = performance.now();
+    burstDone = false; roseDone = false; finalShown = false;
+    particles = []; petals = [];
+    intro.style.display = 'none';
+    message.classList.remove('show');
+  }
+
+  startBtn.addEventListener('click', start);
+  document.body.addEventListener('pointerdown', () => { if (!running) start(); });
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
